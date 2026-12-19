@@ -1,7 +1,7 @@
-pub mod windows;
 use num_traits::Float;
 
-use crate::fir_designer::windows::Window;
+use crate::utilities::to_t;
+use crate::windows::Window;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DesignError {
@@ -17,12 +17,6 @@ pub enum DesignError {
     InvalidParameter,
     /// Ошибка конвертации чисел в предоставленный тип
     ConversionFailed,
-}
-
-#[inline]
-/// Вспомогательная функция для приведения из f64 в T : Float
-fn to_t<T: Float>(val: f64) -> Result<T, DesignError> {
-    T::from(val).ok_or(DesignError::ConversionFailed)
 }
 
 /// Вычисляет коэффициенты FIR Low Pass фильтра с числом отсчётов `num_taps`
@@ -48,6 +42,8 @@ where
     let pi = to_t::<T>(std::f64::consts::PI)?;
     let tau = to_t::<T>(std::f64::consts::TAU)?;
 
+    let epsilon = T::epsilon().to_f64().ok_or(DesignError::ConversionFailed)?;
+
     if !sample_rate_hz.is_finite() || sample_rate_hz <= zero {
         return Err(DesignError::InvalidSampleRate);
     }
@@ -56,6 +52,8 @@ where
     if !cutoff_hz.is_finite() || cutoff_hz <= zero || cutoff_hz >= nyquist {
         return Err(DesignError::CutoffOutOfRange);
     }
+
+    let zero_edges_condition = num_taps >= 2 && window.zeros_edges(num_taps, epsilon)?;
 
     let omega_c = tau * cutoff_hz / sample_rate_hz;
     let n_taps_t = to_t::<T>(num_taps as f64)?;
@@ -77,7 +75,11 @@ where
             (omega_c * diff).sin() / (pi * diff)
         };
 
-        let w: T = window.sample(n, num_taps)?;
+        let w: T = if zero_edges_condition {
+            window.sample(n + 1, num_taps + 2)?
+        } else {
+            window.sample(n, num_taps)?
+        };
         let h = ideal * w;
         coeffs.push(h);
         sum = sum + h;
@@ -171,8 +173,10 @@ where
         return Err(DesignError::InvalidParameter);
     }
 
-    // Производим валидацию окна заранее, чтобы не крутить цикл зря при неверном окне
+    // Валидация окна и проверка нулевых краёв до основного цикла
     let _: T = window.sample(0, num_taps)?;
+    let edge_eps = 1e-12_f64;
+    let zero_edges_condition = num_taps >= 2 && window.zeros_edges(num_taps, edge_eps)?;
 
     let mut samples = Vec::with_capacity(grid_points);
     for k in 0..grid_points {
@@ -196,7 +200,13 @@ where
             acc += gain * (pi * u * dt).cos();
         }
         let ideal = acc * inv_grid;
-        let w: f64 = window.sample(n, num_taps)?;
+
+        let w: f64 = if zero_edges_condition {
+            window.sample(n + 1, num_taps + 2)?
+        } else {
+            window.sample(n, num_taps)?
+        };
+
         coeffs.push(to_t::<T>(ideal * w)?);
     }
 
@@ -387,5 +397,41 @@ mod test {
             .map(|v| v.abs())
             .fold(0.0_f64, f64::max);
         assert!((peak_high - 0.1).abs() < 0.05, "peak_high = {peak_high}");
+    }
+
+    #[test]
+    fn print_responses_arb_hann() {
+        for taps in 2..=10 {
+            let a: Vec<f64> = arbitrary_from_fn(taps, 10000, |s| s, &Window::Hann)
+                .expect("Couldn\'t calculate coefficients");
+            println!("{:?}", a)
+        }
+    }
+
+    #[test]
+    fn print_responses_arb_blackman() {
+        for taps in 2..=10 {
+            let a: Vec<f64> = arbitrary_from_fn(taps, 10000, |s| s, &Window::Blackman)
+                .expect("Couldn\'t calculate coefficients");
+            println!("{:?}", a)
+        }
+    }
+
+    #[test]
+    fn print_responses_lp_hann() {
+        for taps in 2..=10 {
+            let a: Vec<f64> =
+                lowpass(taps, 0.5, 2.0, &Window::Hann).expect("Couldn\'t calculate coefficients");
+            println!("{:?}", a)
+        }
+    }
+
+    #[test]
+    fn print_responses_lp_blackman() {
+        for taps in 2..=10 {
+            let a: Vec<f64> = lowpass(taps, 0.5, 2.0, &Window::Blackman)
+                .expect("Couldn\'t calculate coefficients");
+            println!("{:?}", a)
+        }
     }
 }

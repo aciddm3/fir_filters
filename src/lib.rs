@@ -1,5 +1,9 @@
 mod ring_buffer;
+mod utilities;
+
 pub mod fir_designer;
+pub mod windows;
+
 use crate::ring_buffer::RingBuffer;
 
 #[derive(Debug, Clone)]

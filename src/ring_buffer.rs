@@ -24,30 +24,6 @@ impl<T: Clone> RingBuffer<T> {
         }
     }
 
-    /// Создаёт новый кольцевой буфер из данного среза
-    #[inline]
-    pub fn from_slice(data: &[T]) -> Option<Self> {
-        if data.is_empty() {
-            None
-        } else {
-            Some(Self {
-                data: data.to_vec(),
-                // Последний элемент слайса логически является "новейшим"
-                first_pos: data.len() - 1,
-            })
-        }
-    }
-
-    #[inline]
-    pub fn len(&self) -> usize {
-        self.data.len()
-    }
-
-    #[inline]
-    pub fn is_empty(&self) -> bool {
-        self.data.is_empty()
-    }
-
     /// Вставляет `el` в буфер.
     #[inline]
     pub fn push(&mut self, el: T) {

@@ -2,15 +2,14 @@ use std::fmt::Debug;
 
 use num_traits::Float;
 
-use crate::fir_designer::{DesignError, to_t};
-
+use crate::fir_designer::DesignError;
+use crate::utilities::to_t;
 /// Оконная функция для взвешивания импульсной характеристики или сегментов сигнала.
 ///
 /// Позволяет управлять компромиссом между шириной переходной полосы / разрешением
 /// и подавлением боковых лепестков / артефактов усечения в произвольных задачах
 /// обработки сигналов (аудио, телеметрия, научные ряды, спектральный анализ).
-pub enum Window
-{
+pub enum Window {
     /// Прямоугольное окно: `w[n] = 1`.
     ///
     /// * Характер / звучание: максимальная чёткость и минимальное размытие перехода,
@@ -79,12 +78,10 @@ pub enum Window
     Custom(Box<dyn Fn(f64) -> f64>),
 }
 
-impl Window
-{
-
+impl Window {
     pub fn sample<T: Float>(&self, n: usize, num_taps: usize) -> Result<T, DesignError> {
         if num_taps == 0 || n >= num_taps {
-            return Err(super::DesignError::InvalidTapCount);
+            return Err(DesignError::InvalidTapCount);
         }
 
         if num_taps == 1 {
@@ -110,7 +107,8 @@ impl Window
                 if !steepness.is_finite() || steepness <= 0.0 {
                     return Err(DesignError::InvalidParameter);
                 }
-                let raw = sigmoid_f64(steepness * (pos + 0.5)) * sigmoid_f64(steepness * (0.5 - pos));
+                let raw =
+                    sigmoid_f64(steepness * (pos + 0.5)) * sigmoid_f64(steepness * (0.5 - pos));
                 let center_val = sigmoid_f64(steepness * 0.5).powi(2);
                 raw / center_val
             }
@@ -125,32 +123,57 @@ impl Window
 
         to_t::<T>(w)
     }
+
+    /// Возвращает `true`, если окно обращает оба края (`n = 0` и `n = num_taps - 1`)
+    /// в ноль (с учётом допуска `eps`) при `num_taps >= 2`.
+    pub fn zeros_edges(&self, num_taps: usize, eps: f64) -> Result<bool, DesignError> {
+        if num_taps < 2 {
+            return Ok(false);
+        }
+
+        let left: f64 = self.sample(0, num_taps)?;
+        let right: f64 = self.sample(num_taps - 1, num_taps)?;
+
+        Ok(left.abs() <= eps && right.abs() <= eps)
+    }
 }
 
 impl Debug for Window {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		match self {
-			Self::Rectangular => write!(f, "Rectangular"),
-			Self::Hann => write!(f, "Hann"),
-			Self::Hamming => write!(f, "Hamming"),
-			Self::Blackman => write!(f, "Blackman"),
-			Self::Gaussian { sigma } => f.debug_struct("Gaussian").field("sigma", sigma).finish(),
-			Self::Sigmoid { steepness } => f.debug_struct("Sigmoid").field("steepness", steepness).finish(),
-			Self::Custom(_) => f.debug_tuple("Custom").finish(),
-		}
-	}
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Rectangular => write!(f, "Rectangular"),
+            Self::Hann => write!(f, "Hann"),
+            Self::Hamming => write!(f, "Hamming"),
+            Self::Blackman => write!(f, "Blackman"),
+            Self::Gaussian { sigma } => f.debug_struct("Gaussian").field("sigma", sigma).finish(),
+            Self::Sigmoid { steepness } => f
+                .debug_struct("Sigmoid")
+                .field("steepness", steepness)
+                .finish(),
+            Self::Custom(_) => f.debug_tuple("Custom").finish(),
+        }
+    }
 }
 
 impl PartialEq for Window {
     /// Замечание: Custom(_) == Custom(_) вне зависимости от функции.
-	fn eq(&self, other: &Self) -> bool {
-		match (self, other) {
-			(Self::Gaussian { sigma: l_sigma }, Self::Gaussian { sigma: r_sigma }) => l_sigma == r_sigma,
-			(Self::Sigmoid { steepness: l_steepness }, Self::Sigmoid { steepness: r_steepness }) => l_steepness == r_steepness,
-			(Self::Custom(_), Self::Custom(_)) => true,
-			_ => core::mem::discriminant(self) == core::mem::discriminant(other),
-		}
-	}
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Gaussian { sigma: l_sigma }, Self::Gaussian { sigma: r_sigma }) => {
+                l_sigma == r_sigma
+            }
+            (
+                Self::Sigmoid {
+                    steepness: l_steepness,
+                },
+                Self::Sigmoid {
+                    steepness: r_steepness,
+                },
+            ) => l_steepness == r_steepness,
+            (Self::Custom(_), Self::Custom(_)) => true,
+            _ => core::mem::discriminant(self) == core::mem::discriminant(other),
+        }
+    }
 }
 
 #[inline]
